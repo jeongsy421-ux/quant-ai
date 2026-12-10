@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 def research_window(cfg: Config, last_date: pd.Timestamp, final: bool) -> tuple[pd.Timestamp, pd.Timestamp]:
     start = pd.Timestamp(cfg.backtest.start)
-    end = pd.Timestamp(cfg.backtest.end) if cfg.backtest.end else last_date
+    end = pd.Timestamp(cfg.backtest.end) if cfg.backtest.end else pd.Timestamp(last_date)
     holdout = pd.Timestamp(cfg.research.holdout_start)
     if final:
         return holdout, end

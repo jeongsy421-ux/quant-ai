@@ -37,11 +37,17 @@ def latest_signal(panel: pd.DataFrame, cfg: Config, holdings: list[str] | None =
         d = days[days <= d][-1]
     model = fit_latest(prep.dataset, prep.elig_long, d, days, cfg)
 
-    rows = prep.dataset[prep.dataset["date"] == d].set_index("ticker")
     elig_today = prep.elig.loc[d]
-    rows = rows[rows.index.isin(elig_today[elig_today].index)]
-    if rows.empty:
+    eligible = elig_today[elig_today].index
+    if len(eligible) == 0:
         raise RuntimeError(f"{d.date()} 에 투자가능 종목이 없습니다 (데이터/유니버스 조건 확인)")
+    feats = model_features(cfg.model)
+    rows = prep.dataset[prep.dataset["date"] == d].set_index("ticker").reindex(eligible)
+    stale = [f for f in feats if rows[f].notna().mean() < cfg.research.min_feature_coverage]
+    if stale:
+        raise RuntimeError(f"{d.date()} 기준 피처 데이터가 비어 있습니다: {stale}. "
+                           "수급·공시를 최신 거래일까지 다시 받으세요 (결측을 중립값으로 쓰면 신호가 왜곡됨).")
+    rows = rows.dropna(subset=feats, how="all")
     rows = rows.assign(score=model.predict(rows[model_features(cfg.model)])).sort_values("score", ascending=False)
 
     exposure = market_exposure(prep.regime_index, d, cfg)

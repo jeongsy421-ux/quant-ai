@@ -11,7 +11,11 @@ import pandas as pd
 
 
 def make_market(n_tickers: int = 80, n_days: int = 1500, alpha: float = 0.0,
-                seed: int = 0, start: str = "2015-01-02") -> pd.DataFrame:
+                seed: int = 0, start: str = "2015-01-02",
+                flow_alpha: float | None = None) -> pd.DataFrame:
+    """flow_alpha 를 주면 foreign_net / inst_net 컬럼을 만든다.
+    외국인 순매수는 숨은 '정보' 상태를 반영하고, 그 상태가 이후 수익률을 flow_alpha 만큼 움직인다.
+    (flow_alpha=0 이면 수급은 순수 잡음)"""
     rng = np.random.default_rng(seed)
     dates = pd.bdate_range(start, periods=n_days)
     market = rng.normal(0.0003, 0.010, n_days)
@@ -27,6 +31,15 @@ def make_market(n_tickers: int = 80, n_days: int = 1500, alpha: float = 0.0,
     rets = (market[:, None] * beta[None, :]
             + rng.normal(0, 1, (n_days, n_tickers)) * idio_vol[None, :]
             + alpha * 0.001 * drift)
+
+    if flow_alpha is not None:
+        info = np.zeros((n_days, n_tickers))
+        st = rng.normal(0, 1, n_tickers)
+        for t in range(n_days):
+            st = 0.97 * st + np.sqrt(1 - 0.97 ** 2) * rng.normal(0, 1, n_tickers)
+            info[t] = st
+        # 오늘의 정보 상태가 '다음 날부터' 수익률에 반영된다 (미래 참조 없이 예측 가능)
+        rets[1:] += flow_alpha * 0.002 * info[:-1]
 
     close = 10_000 * np.exp(np.cumsum(rets, axis=0))
     gap = rng.normal(0, 0.004, (n_days, n_tickers))
@@ -50,6 +63,11 @@ def make_market(n_tickers: int = 80, n_days: int = 1500, alpha: float = 0.0,
         halt = rng.random(len(df)) < 0.002
         df.loc[halt, ["open", "high", "low", "close"]] = np.nan
         df.loc[halt, "volume"] = 0
+        if flow_alpha is not None:
+            value_j = close[sl, j] * volume[sl, j]
+            df["foreign_net"] = value_j * (0.05 * info[sl, j] + rng.normal(0, 0.10, hi - lo))
+            df["inst_net"] = value_j * rng.normal(0, 0.10, hi - lo)
+            df.loc[halt, ["foreign_net", "inst_net"]] = 0.0
         frames.append(df)
     panel = pd.concat(frames, ignore_index=True)
     panel["value"] = panel["close"] * panel["volume"]

@@ -2,6 +2,8 @@
 
     python -m quant demo                      # 네트워크 없이 합성 데이터로 전체 파이프라인 확인
     python -m quant fetch-krx --start 2015-01-01 --end 2026-12-31
+    python -m quant fetch-flows                # 수급 (KRX_ID/KRX_PW 필요), 패널의 거래일 기준
+    python -m quant fetch-dart --start 2014-01-01 --end 2026-12-31   # 공시 (DART_API_KEY 필요)
     python -m quant import-csv legacy/backend/data
     python -m quant coverage
     python -m quant backtest [--config config.toml]
@@ -21,8 +23,28 @@ import pandas as pd
 
 from .config import load_config
 from .data import coverage_report, load_benchmark, load_csv_dir, load_panel, save_panel
+from .data.loaders import attach_extras
 
 log = logging.getLogger("quant")
+
+
+def load_dotenv(path: str | Path = ".env") -> None:
+    """로컬 .env 의 KEY=VALUE 를 환경변수로 (이미 설정된 값은 덮어쓰지 않음). 값은 출력하지 않는다."""
+    import os
+    p = Path(path)
+    if not p.exists():
+        return
+    for line in p.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def _load(args, cfg) -> pd.DataFrame:
+    panel = load_panel(args.panel or cfg.data.panel_path)
+    return attach_extras(panel, cfg.data.flows_path, cfg.data.disclosures_path)
 
 
 def _cfg(args):
@@ -55,7 +77,7 @@ def cmd_backtest(args) -> int:
     from .research import record_trial
 
     cfg = _cfg(args)
-    panel = load_panel(args.panel or cfg.data.panel_path)
+    panel = _load(args, cfg)
     bench = load_benchmark(cfg.data.benchmark_path) if cfg.data.benchmark_path else None
     prep = prepare(panel, cfg)
     result, metrics, window = backtest(panel, cfg, final=args.final, benchmark=bench, prepared=prep)
@@ -78,7 +100,7 @@ def cmd_backtest(args) -> int:
 def cmd_signal(args) -> int:
     from .live import latest_signal, render_signal
     cfg = _cfg(args)
-    panel = load_panel(args.panel or cfg.data.panel_path)
+    panel = _load(args, cfg)
     holdings = [h.strip() for h in args.holdings.split(",") if h.strip()] if args.holdings else []
     sig = latest_signal(panel, cfg, holdings, args.asof)
     out = Path(args.out_dir)
@@ -138,9 +160,37 @@ def cmd_fetch_fdr(args) -> int:
     return 0
 
 
-def cmd_coverage(args) -> int:
+def cmd_fetch_flows(args) -> int:
+    from .data.flows import fetch_krx_flows
     cfg = _cfg(args)
     panel = load_panel(args.panel or cfg.data.panel_path)
+    days = pd.DatetimeIndex(sorted(panel["date"].unique()))
+    if args.start:
+        days = days[days >= pd.Timestamp(args.start)]
+    if args.end:
+        days = days[days <= pd.Timestamp(args.end)]
+    flows = fetch_krx_flows(list(days))
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    flows.to_parquet(args.out, index=False)
+    print(f"수급 {flows['date'].nunique()}일, {len(flows)}행 → {args.out}")
+    print(f"config.toml 의 [data] flows_path = \"{args.out}\" 로 지정하세요.")
+    return 0
+
+
+def cmd_fetch_dart(args) -> int:
+    from .data.disclosures import fetch_dart_disclosures
+    disc = fetch_dart_disclosures(args.start, args.end)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    disc.to_parquet(args.out, index=False)
+    Path(args.out).with_suffix(".coverage").write_text(f"{args.start} {args.end}")
+    print(f"공시 {len(disc)}건 ({args.start}~{args.end}) → {args.out}")
+    print(f"config.toml 의 [data] disclosures_path = \"{args.out}\" 로 지정하세요.")
+    return 0
+
+
+def cmd_coverage(args) -> int:
+    cfg = _cfg(args)
+    panel = _load(args, cfg)
     print(coverage_report(panel).to_string(index=False))
     return 0
 
@@ -195,11 +245,25 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--out", default="cache/panel.parquet")
     sp.set_defaults(func=cmd_fetch_fdr)
 
+    sp = sub.add_parser("fetch-flows", help="KRX 외국인·기관 순매수대금 (KRX_ID/KRX_PW 필요)")
+    common(sp)
+    sp.add_argument("--start")
+    sp.add_argument("--end")
+    sp.add_argument("--out", default="cache/flows.parquet")
+    sp.set_defaults(func=cmd_fetch_flows)
+
+    sp = sub.add_parser("fetch-dart", help="DART 공시 목록 (DART_API_KEY 필요)")
+    sp.add_argument("--start", required=True)
+    sp.add_argument("--end", required=True)
+    sp.add_argument("--out", default="cache/disclosures.parquet")
+    sp.set_defaults(func=cmd_fetch_dart)
+
     sp = sub.add_parser("coverage", help="연도별 종목 수·결측률 점검")
     common(sp)
     sp.set_defaults(func=cmd_coverage)
 
     args = p.parse_args(argv)
+    load_dotenv()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     try:

@@ -39,6 +39,8 @@ def fetch_pykrx_market(start: str, end: str, market: str = "ALL",
         from pykrx import stock
     except ImportError as e:  # pragma: no cover
         raise ImportError("pip install pykrx 가 필요합니다") from e
+    from .flows import _require_login
+    _require_login()   # pykrx 1.2.10+ : KRX 데이터 포털 로그인 필요
 
     cache = Path(cache_dir)
     cache.mkdir(parents=True, exist_ok=True)

@@ -44,10 +44,40 @@ def prepare(panel: pd.DataFrame, cfg: Config) -> Prepared:
     return Prepared(panel, ds, fwd, elig, elig_long, trading_days, regime_index)
 
 
+def feature_coverage(prep: "Prepared", features: list[str], start, end) -> pd.DataFrame:
+    """연도 x 피처: **투자가능 종목 전체** 중 피처 값이 있는 비율.
+
+    분모를 데이터셋 행이 아니라 투자가능 종목으로 잡아야 한다. 데이터셋은 피처가 모두 결측인 행을
+    이미 버렸기 때문에, 그걸 분모로 쓰면 수급이 통째로 없는 해도 100% 로 보인다.
+    """
+    el = prep.elig_long[prep.elig_long]
+    dates = el.index.get_level_values("date")
+    el = el[(dates >= start) & (dates <= end)]
+    if el.empty:
+        return pd.DataFrame()
+    ds = prep.dataset.set_index(["date", "ticker"])[features].reindex(el.index)
+    return ds.notna().groupby(ds.index.get_level_values("date").year).mean()
+
+
+def check_coverage(prep: "Prepared", cfg: Config, start, end) -> None:
+    cov = feature_coverage(prep, model_features(cfg.model), start, end)
+    if cov.empty:
+        return
+    bad = cov[cov < cfg.research.min_feature_coverage].stack()
+    if len(bad):
+        detail = ", ".join(f"{y}년 {f} {v:.0%}" for (y, f), v in bad.items())
+        raise ValueError(
+            f"피처 데이터가 부족한 구간이 있습니다: {detail}. "
+            "결측을 중립값으로 채우면 과거 구간에선 사실상 상수가 되어 검증이 무의미해집니다. "
+            "backtest.start 를 데이터가 있는 시점 이후로 옮기거나 해당 기간 데이터를 수집하세요."
+        )
+
+
 def backtest(panel: pd.DataFrame, cfg: Config, final: bool = False,
              benchmark: pd.Series | None = None, prepared: Prepared | None = None) -> tuple[BacktestResult, dict, tuple]:
     prep = prepared or prepare(panel, cfg)
     start, end = research_window(cfg, prep.trading_days[-1], final)
+    check_coverage(prep, cfg, start, end)
     rebal = rebalance_dates(prep.trading_days, str(start.date()), str(end.date()), cfg.backtest.horizon)
     if len(rebal) < 10:
         raise ValueError(f"리밸런싱 횟수가 너무 적습니다 ({len(rebal)}회): 기간 {start.date()}~{end.date()}")

@@ -100,3 +100,20 @@ def load_benchmark(path: str | Path) -> pd.Series:
     s = pd.Series(pd.to_numeric(df["close"], errors="coerce").values,
                   index=pd.to_datetime(df["date"]).dt.normalize(), name="benchmark")
     return s.sort_index().dropna()
+
+
+def attach_extras(panel: pd.DataFrame, flows_path: str = "", disclosures_path: str = "") -> pd.DataFrame:
+    """설정에 지정된 수급·공시 데이터를 패널에 합친다."""
+    if flows_path:
+        from .flows import merge_flows
+        flows = pd.read_parquet(flows_path)
+        panel = merge_flows(panel, flows)
+        log.info("수급 결합: %s ~ %s", flows["date"].min().date(), flows["date"].max().date())
+    if disclosures_path:
+        from .disclosures import merge_disclosures
+        disc = pd.read_parquet(disclosures_path)
+        cov_path = Path(disclosures_path).with_suffix(".coverage")
+        coverage = tuple(cov_path.read_text().split()) if cov_path.exists() else None
+        panel = merge_disclosures(panel, disc, coverage)
+        log.info("공시 결합: %d건, 기간 %s", len(disc), coverage)
+    return panel

@@ -4,6 +4,8 @@
 [data]
 panel_path = "cache/panel.parquet"
 benchmark_path = ""            # 예: "cache/kospi.csv" (fetch-krx 가 생성)
+flows_path = ""                # 예: "cache/flows.parquet" (fetch-flows 가 생성)
+disclosures_path = ""          # 예: "cache/disclosures.parquet" (fetch-dart 가 생성)
 
 [universe]
 min_price = 1000               # 원
@@ -16,6 +18,9 @@ exclude = []
 kind = "composite"             # composite | ridge | lgbm
 # composite 가중치: 부호는 가설 방향. 결과를 보고 바꾸면 그것도 '시도'로 기록된다.
 weights = { mom_12_1 = 1.0, rev_5 = 0.5, vol_60 = -0.5, dist_high_252 = 0.5 }
+# 수급·공시를 받은 뒤 예시 (가설 방향을 먼저 정하고 넣을 것):
+# weights = { mom_12_1 = 1.0, rev_5 = 0.5, vol_60 = -0.5, foreign_flow_20 = 0.5,
+#             inst_flow_20 = 0.5, buyback_60 = 0.25, dilution_120 = -0.25 }
 features = []                  # ridge/lgbm 용. 비우면 weights 의 키
 train_years = 3.0
 retrain_every = 4
@@ -43,6 +48,7 @@ exposure_off = 0.0
 [research]
 holdout_start = "2025-07-01"   # 이후 데이터는 --final 에서만
 trials_log = "runs/trials.jsonl"
+min_feature_coverage = 0.5     # 어느 해든 피처 보유율이 이보다 낮으면 실행 거부
 n_permutations = 1000
 n_bootstrap = 2000
 seed = 7

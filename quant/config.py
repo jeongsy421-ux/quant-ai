@@ -16,6 +16,8 @@ from typing import Any
 class DataConfig:
     panel_path: str = "cache/panel.parquet"   # 정규화된 long-format 패널
     benchmark_path: str = ""                  # 선택: 지수 CSV(date, close) — 비어 있으면 유니버스 동일가중
+    flows_path: str = ""                      # 선택: 수급 parquet (fetch-flows 생성)
+    disclosures_path: str = ""                # 선택: 공시 parquet (fetch-dart 생성)
 
 
 @dataclass
@@ -78,6 +80,9 @@ class ResearchConfig:
     # 기존 실패 원인: 2024-25 구간을 반복해서 보며 튜닝 → 우연히 좋아진 결과(p=0.00)만 남음.
     holdout_start: str = "2025-07-01"
     trials_log: str = "runs/trials.jsonl"
+    # 연구 구간의 어느 해라도 피처가 이 비율보다 적게 존재하면 실행 거부.
+    # (기존 실패: 수급이 최근 30일에만 있고 과거는 0 → 사실상 '최근 여부' 피처가 됨)
+    min_feature_coverage: float = 0.5
     n_permutations: int = 1000
     n_bootstrap: int = 2000
     seed: int = 7

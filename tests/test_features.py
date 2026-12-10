@@ -46,7 +46,9 @@ def test_features_do_not_look_ahead(small_panel):
     corrupted.loc[future, "volume"] *= 7
     corrupted["value"] = corrupted["close"] * corrupted["volume"]
     after = compute_wide_features(corrupted)
-    for name in ALL_FEATURES:
+    assert set(base) >= {n for n in ALL_FEATURES if not n.startswith(("foreign", "inst", "buyback", "dilution",
+                                                                     "contract", "risk", "disc"))}
+    for name in base:
         pd.testing.assert_frame_equal(base[name].loc[:T], after[name].loc[:T], check_exact=False,
                                       obj=name)
 

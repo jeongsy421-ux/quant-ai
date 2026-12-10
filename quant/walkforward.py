@@ -50,7 +50,7 @@ def walk_forward_scores(ds: pd.DataFrame, elig_long: pd.Series, rebal: pd.Dateti
     train_pool = train_pool[pool_dates.isin(stride_days)]
     pool_dates = train_pool.index.get_level_values("date")
 
-    window = pd.Timedelta(days=int(365.25 * mc.train_years))
+    window = pd.Timedelta(days=float(365.25 * mc.train_years))
     results = []
     fitted = None
     for i, d in enumerate(rebal):
@@ -86,7 +86,7 @@ def fit_latest(ds: pd.DataFrame, elig_long: pd.Series, asof: pd.Timestamp,
     data = data[elig_long.reindex(data.index, fill_value=False).to_numpy()].dropna(subset=["fwd_ret_rank"])
     cut = training_cutoff(trading_days, asof, h, mc.embargo_days)
     dates = data.index.get_level_values("date")
-    window = pd.Timedelta(days=int(365.25 * mc.train_years))
+    window = pd.Timedelta(days=float(365.25 * mc.train_years))
     tr = data[(dates <= cut) & (dates > cut - window) & dates.isin(set(trading_days[::h]))]
     if tr.empty:
         raise RuntimeError("학습 데이터가 없습니다")

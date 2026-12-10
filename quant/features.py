@@ -29,6 +29,25 @@ FEATURE_INFO: dict[str, tuple[str, int]] = {
     "volume_surge": ("거래량 5일/60일 비율 (log)", +1),
     "illiq_20": ("Amihud 비유동성 (log)", +1),
     "log_value_20": ("20일 평균 거래대금 (log)", -1),
+    # ── 수급 (KRX, panel 에 foreign_net / inst_net 필요) ──
+    "foreign_flow_5": ("외국인 5일 순매수대금 / 거래대금", +1),
+    "foreign_flow_20": ("외국인 20일 순매수대금 / 거래대금", +1),
+    "inst_flow_5": ("기관 5일 순매수대금 / 거래대금", +1),
+    "inst_flow_20": ("기관 20일 순매수대금 / 거래대금", +1),
+    # ── 공시 이벤트 (DART, panel 에 disc_* 필요) ──
+    "buyback_60": ("최근 60일 자사주 취득·소각 공시 수", +1),
+    "dilution_120": ("최근 120일 유상증자·CB·BW·EB 공시 수", -1),
+    "contract_20": ("최근 20일 단일판매·공급계약 공시 수", +1),
+    "risk_120": ("최근 120일 위험 공시 수 (불성실·관리·횡령·소송 등)", -1),
+    "disc_attention_5": ("최근 5일 공시 건수", +1),
+}
+
+# 피처 → 패널에 있어야 하는 원천 컬럼
+REQUIRED_COLUMNS: dict[str, list[str]] = {
+    "foreign_flow_5": ["foreign_net"], "foreign_flow_20": ["foreign_net"],
+    "inst_flow_5": ["inst_net"], "inst_flow_20": ["inst_net"],
+    "buyback_60": ["disc_buyback"], "dilution_120": ["disc_dilution"],
+    "contract_20": ["disc_contract"], "risk_120": ["disc_risk"], "disc_attention_5": ["disc_any"],
 }
 
 ALL_FEATURES = list(FEATURE_INFO)
@@ -71,7 +90,28 @@ def compute_wide_features(panel: pd.DataFrame) -> dict[str, pd.DataFrame]:
     f["illiq_20"] = np.log(amihud * 1e9 + 1e-12)
     avg_value = value.rolling(20, min_periods=15).mean()
     f["log_value_20"] = np.log(avg_value.replace(0, np.nan))
+
+    # 수급: 순매수대금을 같은 기간 거래대금으로 나눠 종목 규모 차이를 제거.
+    # min_periods = 창 길이 → 수집하지 않은 날이 하나라도 끼면 결측 (0으로 채우지 않음)
+    for col, name in (("foreign_net", "foreign"), ("inst_net", "inst")):
+        if col in panel.columns:
+            net = to_wide(panel, col)
+            for w in (5, 20):
+                f[f"{name}_flow_{w}"] = (net.rolling(w, min_periods=w).sum()
+                                         / value.rolling(w, min_periods=w).sum().replace(0, np.nan))
+
+    # 공시 이벤트: 창 안의 건수. 수집 기간 밖은 결측.
+    for feat, col, w in (("buyback_60", "disc_buyback", 60), ("dilution_120", "disc_dilution", 120),
+                         ("contract_20", "disc_contract", 20), ("risk_120", "disc_risk", 120),
+                         ("disc_attention_5", "disc_any", 5)):
+        if col in panel.columns:
+            f[feat] = to_wide(panel, col).rolling(w, min_periods=w).sum()
     return f
+
+
+def missing_sources(panel: pd.DataFrame, features: list[str]) -> dict[str, list[str]]:
+    return {f: [c for c in REQUIRED_COLUMNS.get(f, []) if c not in panel.columns]
+            for f in features if any(c not in panel.columns for c in REQUIRED_COLUMNS.get(f, []))}
 
 
 def forward_returns(panel: pd.DataFrame, horizon: int,
@@ -114,6 +154,14 @@ def build_dataset(panel: pd.DataFrame, features: list[str], horizon: int,
     unknown = [x for x in features if x not in FEATURE_INFO]
     if unknown:
         raise KeyError(f"알 수 없는 피처: {unknown}. 사용 가능: {ALL_FEATURES}")
+    missing = missing_sources(panel, features)
+    if missing:
+        hint = []
+        if any("foreign_net" in v or "inst_net" in v for v in missing.values()):
+            hint.append("`python -m quant fetch-flows` 로 수급을 받고 [data] flows_path 지정")
+        if any(c.startswith("disc_") for v in missing.values() for c in v):
+            hint.append("`python -m quant fetch-dart` 로 공시를 받고 [data] disclosures_path 지정")
+        raise KeyError(f"피처 원천 데이터가 패널에 없습니다: {missing}. " + " / ".join(hint))
     wide = compute_wide_features(panel)
     fwd = forward_returns(panel, horizon, delist_return)
 
