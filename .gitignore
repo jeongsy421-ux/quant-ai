@@ -15,3 +15,11 @@ scratch/
 *.log
 backtest_results/
 data/kis_token.json
+
+# v2
+.env.*
+!.env.example
+cache/
+reports/
+.pytest_cache/
+config.toml
