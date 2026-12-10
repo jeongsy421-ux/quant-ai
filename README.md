@@ -1,47 +1,137 @@
-<<<<<<< HEAD
-# Quant AI Project
+# Quant AI v2 — 검증 가능한 한국 주식 퀀트 엔진
 
-이 프로젝트는 주가 데이터 수집, 거시경제 지표 분석, 뉴스 수집 및 AI 모델을 활용한 매매 시그널 생성 시스템입니다.
+기존 버전(`legacy/`)의 실패 원인을 분석해서 처음부터 다시 만든 버전이다.
+무엇이 왜 실패했고 어떻게 고쳤는지는 **[docs/FAILURE_ANALYSIS.md](docs/FAILURE_ANALYSIS.md)** 에 정리했다.
 
-## 프로젝트 구조
+설계 원칙: **수익을 내는 전략보다, 전략이 정말 수익을 내는지 정직하게 판정하는 시스템을 먼저 만든다.**
 
-- `backend/`: Flask 기반 API 서버 및 핵심 분석 로직
-  - `app.py`: 메인 엔트리포인트 (Flask 서버 및 스케줄러)
-  - `stock_data.py`: 주가 및 기술적 지표 계산
-  - `macro_data.py`: FRED 거시경제 지표 수집
-  - `news_collector.py`: 뉴스 및 공시 수집
-  - `ai_analyzer.py`: XGBoost 기반 주가 방향성 예측
-  - `signal_maker.py`: 복합 매매 시그널 생성
-  - `risk_manager.py`: 리스크 지표 및 포지션 사이징
-  - `kakao_alert.py`: 카카오톡 알림 발송
-- `frontend/`: (향후 구현 예정) 웹 인터페이스
-- `data/`: 수집된 데이터(CSV) 저장 폴더
-- `logs/`: 시스템 로그 저장 폴더
+## 무엇을 하는가
 
-## 시작하기
+1. KRX 전 종목 일별 데이터를 수집한다 (상장폐지 종목 포함 → 생존 편향 없음, 수정주가 보정)
+2. 종목별 팩터(모멘텀, 단기 반전, 변동성, 52주 고가 등)를 날짜별 횡단면 순위로 계산한다
+3. 워크포워드(purge + embargo)로 점수를 낸다. 모델은 `composite`(학습 없는 기준선), `ridge`, `lgbm` 중에서 고른다
+4. 롱온리 상위 N종목을 **익일 시가에 체결**하고, 실제 회전율에 거래비용과 거래세를 부과한다
+5. IC 순열검정, 블록 부트스트랩, Deflated Sharpe, 연도별 일관성 기준으로 **합격/불합격을 판정**한다
+6. 합격한 전략만 같은 코드로 최신 매수 후보와 정수 주문 수량을 낸다
 
-1. **패키지 설치**
-   ```bash
-   pip install -r requirements.txt
-   ```
+## 설치
 
-2. **환경 변수 설정**
-   `.env` 파일을 열어 API 키들을 설정하세요.
-   - `KAKAO_REST_API_KEY`: 카카오 REST API 키
-   - `FRED_API_KEY`: FRED API 키
-   - `DART_API_KEY`: DART API 키
+```bash
+python -m venv .venv
+```
 
-3. **서버 실행**
-   ```bash
-   python backend/app.py
-   ```
+```bash
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+```
 
-## 주요 API 엔드포인트
+```bash
+pip install -r requirements.txt
+```
 
-- `GET /api/signals`: 전체 종목의 매매 시그널 확인
-- `GET /api/stock/<ticker>`: 특정 종목의 가격 데이터 조회
-- `GET /api/macro`: 최신 거시경제 지표 확인
-- `POST /api/update`: 데이터 즉시 업데이트 트리거
-=======
-# quant-ai
->>>>>>> 2de1e47cf66b4e597550f422de1a94cb4002423c
+Python 3.11 이상이 필요하다.
+
+## 사용법
+
+### 0) 데이터 없이 시연 (합성 데이터)
+
+```bash
+python -m quant demo --alpha 1.0     # 알파를 심어 둔 시장 → 검출되어야 함
+```
+
+```bash
+python -m quant demo --alpha 0       # 알파 없는 시장 → 반드시 불합격이어야 함
+```
+
+### 1) 데이터 수집 (권장: 생존 편향 없는 전 종목 스냅샷)
+
+```bash
+python -m quant fetch-krx --start 2014-01-01 --end 2026-12-31
+```
+
+`cache/panel.parquet`(종목 패널)와 `cache/kospi.csv`(지수)가 만들어진다. 하루 단위로 캐시되므로
+중간에 끊겨도 다시 실행하면 이어서 받는다. 10년치면 시간이 꽤 걸린다.
+KRX 접속 정책 때문에 pykrx가 실패하면 `fetch-fdr --tickers ...`를 대안으로 쓸 수 있다.
+다만 이 경우 현재 상장 종목만 받게 되므로 생존 편향이 생기고, 리포트에 경고가 표시된다.
+
+```bash
+python -m quant coverage             # 연도별 종목 수와 결측률 점검
+```
+
+### 2) 설정
+
+```bash
+cp config.example.toml config.toml
+```
+
+`config.toml`에서 `[data] benchmark_path = "cache/kospi.csv"`를 지정하면 지수 비교가 추가된다.
+
+### 3) 연구 구간 백테스트
+
+```bash
+python -m quant backtest --note "기준선: 모멘텀+반전+저변동성"
+```
+
+- 홀드아웃(`research.holdout_start`, 기본 2025-07-01) 이후 데이터는 사용하지 않는다.
+- 결과는 `reports/`에 저장되고, 모든 실행은 `runs/trials.jsonl`에 기록된다.
+  시도 횟수가 늘수록 Deflated Sharpe 기준이 엄격해진다. **이 파일은 지우지 말 것.**
+
+### 4) 최종 검증 (전략을 확정한 뒤 단 한 번)
+
+```bash
+python -m quant backtest --final
+```
+
+### 5) 실전 신호
+
+```bash
+python -m quant signal --holdings 005930,000660
+```
+
+`reports/signal_latest.md`와 `reports/signal_latest.json`(대시보드 연동용)이 생성된다.
+신호는 종가 기준이며, 다음 거래일 시가에 주문하는 것을 전제로 검증되었다.
+
+## 합격 기준 (사전 고정)
+
+| 기준 | 의미 |
+|---|---|
+| IC t-통계량 ≥ 2.0 | 점수가 실제로 수익률 순서를 맞힌다 |
+| IC 순열검정 p < 0.05 | 우연이 아니다 |
+| 비용 후 초과수익 95% CI 하한 > 0 | 거래비용을 내고도 벤치마크를 이긴다 |
+| 연도별 초과수익 양수 ≥ 60% | 특정 해에만 운 좋게 맞은 것이 아니다 |
+| Deflated Sharpe ≥ 0.95 | 여러 번 시도한 끝에 우연히 나온 결과가 아니다 |
+
+## 200만원 계좌 참고
+
+기본값 `top_n=10`이면 종목당 20만원이다. 주가가 20만원을 넘는 종목은 1주도 살 수 없어서 신호에 경고가 뜬다.
+`top_n`을 5로 줄이면 백테스트도 5종목 기준으로 다시 해야 한다. 종목 수가 적을수록 변동성은 커진다.
+
+## 구조
+
+```
+quant/
+  config.py        설정 (단일 진실 공급원)
+  data/            스키마·수정주가·로더·수집기(pykrx/FDR)·합성 데이터
+  features.py      point-in-time 피처, T+1 시가 기준 라벨
+  universe.py      날짜별 투자 가능 유니버스
+  models.py        composite / ridge / lgbm
+  walkforward.py   purge + embargo 워크포워드
+  portfolio.py     롱온리 백테스트, 회전율 기반 비용
+  evaluation.py    IC, 분위, 순열검정, 부트스트랩, DSR, 판정
+  research.py      홀드아웃(락박스), 시도 기록
+  live.py          실전 신호와 주문 수량
+  report.py        마크다운 리포트
+tests/             누수·체결·비용·홀드아웃·거짓 양성·검출력 테스트
+legacy/            기존 코드 (참고용, 실행 대상 아님)
+```
+
+```bash
+pip install pytest && python -m pytest
+```
+
+## 아직 하지 않은 것
+
+- 기존 React 대시보드(`legacy/frontend`)를 새 엔진에 연결하는 일. `signal_latest.json`을 읽게 하면 된다.
+- 뉴스·수급 피처. 과거 전 기간 데이터를 확보한 경우에만 추가한다 (docs 4절 참고).
+- 자동 주문. 검증에 합격하고 소액 실전 확인을 거치기 전에는 하지 않는다.
+
+> 투자 판단의 책임은 사용자에게 있다. 이 소프트웨어는 수익을 보장하지 않는다.

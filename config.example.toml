@@ -1,0 +1,48 @@
+# Quant AI v2 설정 예시. `cp config.example.toml config.toml` 후 수정.
+# 여기 없는 키를 쓰면 오류가 난다 (오타로 설정이 조용히 무시되는 것을 막기 위해).
+
+[data]
+panel_path = "cache/panel.parquet"
+benchmark_path = ""            # 예: "cache/kospi.csv" (fetch-krx 가 생성)
+
+[universe]
+min_price = 1000               # 원
+min_avg_value = 1_000_000_000  # 20일 평균 거래대금 10억 이상
+min_history = 260              # 상장 후 1년 이상
+common_only = true             # 우선주 제외
+exclude = []
+
+[model]
+kind = "composite"             # composite | ridge | lgbm
+# composite 가중치: 부호는 가설 방향. 결과를 보고 바꾸면 그것도 '시도'로 기록된다.
+weights = { mom_12_1 = 1.0, rev_5 = 0.5, vol_60 = -0.5, dist_high_252 = 0.5 }
+features = []                  # ridge/lgbm 용. 비우면 weights 의 키
+train_years = 3.0
+retrain_every = 4
+embargo_days = 5
+ridge_alpha = 10.0
+
+[backtest]
+horizon = 5                    # 보유 거래일
+top_n = 10
+buffer = 1.5
+start = "2016-01-01"
+end = ""
+capital = 2_000_000
+
+[costs]
+commission = 0.00015           # 편도 수수료
+sell_tax = 0.0020              # 매도 시 증권거래세 — 해당 연도 세율 확인
+slippage = 0.0010              # 편도 슬리피지
+
+[regime]
+enabled = false
+ma_days = 200
+exposure_off = 0.0
+
+[research]
+holdout_start = "2025-07-01"   # 이후 데이터는 --final 에서만
+trials_log = "runs/trials.jsonl"
+n_permutations = 1000
+n_bootstrap = 2000
+seed = 7
