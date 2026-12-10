@@ -1,0 +1,6 @@
+# 기존 React 대시보드는 v2 재구성으로 legacy/frontend 로 이동했다.
+# Netlify UI 의 base directory 설정(frontend)보다 이 파일이 우선한다.
+[build]
+  base = "legacy/frontend"
+  command = "npm run build"
+  publish = "dist"
